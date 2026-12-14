@@ -1,0 +1,39 @@
+# CMake / Ninja артефакты
+build/
+build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+.ninja_deps
+.ninja_log
+*.ninja
+
+# Qt / QML генерируемые файлы
+*_autogen/
+qmlcache/
+.qmlls.ini
+
+# Развёрнутая сборка (deploy.ps1)
+sysmon_widget_bin/
+*.dll
+plugins/
+qml/
+qt.conf
+*.exe
+*.pdb
+*.ilk
+*.obj
+
+# IDE
+.vs/
+.idea/
+.vscode/
+*.user
+*.user.*
+
+# Прочее
+*.log
+Thumbs.db
+desktop.ini

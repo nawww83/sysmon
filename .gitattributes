@@ -1,0 +1,8 @@
+# Нормализация переводов строк: единый LF в репозитории и в рабочей копии.
+* text=auto eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.png  binary
+*.ico  binary
+*.jpg  binary
