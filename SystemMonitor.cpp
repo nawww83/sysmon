@@ -550,10 +550,14 @@ constexpr qreal kFrequencySmoothing = 0.35;
 constexpr qreal kFrequencyEpsilonMhz = 4.0;
 
 // How many processes are taken from each of the two rankings (CPU and RAM).
-constexpr int kRankingSize = 8;
-
-// How many process names are shown in the widget.
-constexpr int kDisplayedProcesses = 4;
+// The union of the two rankings is the pool the displayed list is sliced from.
+// Taking kMaxProcessCount from each ranking guarantees at least that many
+// distinct candidates even when the rankings overlap completely; a smaller
+// prefix (8 + 8) collapsed to a dozen names when the same processes were both
+// CPU- and memory-hungry, and the widget showed fewer rows than requested.
+constexpr int kRankingSize = SystemMonitor::kMaxProcessCount;
+static_assert(kRankingSize >= SystemMonitor::kMaxProcessCount,
+              "ranking pool must be large enough for the maximum process count");
 
 // Weights of the two components of the "busy" metric used for ordering the
 // shown processes. CPU dominates, because a process that keeps the machine
@@ -699,6 +703,27 @@ void SystemMonitor::setUpdateInterval(int msec)
     emit updateIntervalChanged();
 }
 
+void SystemMonitor::setProcessCount(int count)
+{
+    const int bounded = qBound(kMinProcessCount, count, kMaxProcessCount);
+    if (bounded == m_processCount)
+        return;
+    m_processCount = bounded;
+    emit processCountChanged();
+    // Re-slice the last ranking right away: waiting for the next process sample
+    // would leave the list at its old length for up to two seconds.
+    applyProcessCount();
+}
+
+void SystemMonitor::applyProcessCount()
+{
+    const QVariantList shown = m_rankedRows.mid(0, m_processCount);
+    if (shown == m_topProcesses)
+        return;
+    m_topProcesses = shown;
+    emit topProcessesChanged();
+}
+
 void SystemMonitor::seedFrequencyCeiling(qreal mhz)
 {
     // Restored from the previous run; only ever raises the ceiling, so a
@@ -825,6 +850,7 @@ void SystemMonitor::sample()
  * of RAM), because they never appear in the other ranking. The pool is then
  * ordered by a load score that mixes both components (see \c kCpuWeight /
  * \c kMemoryWeight), so the heaviest process ends up at the top of the widget.
+ * The number of rows published from the ranking is \c m_processCount.
  */
 void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
 {
@@ -932,8 +958,8 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
         return nameLess(lhs, rhs);
     });
 
-    candidates = candidates.mid(0, kDisplayedProcesses);
-
+    // The whole ranked pool is kept (not just the visible prefix), so the
+    // context menu can change the list length without waiting for a new sample.
     QVariantList rows;
     rows.reserve(candidates.size());
     for (const QString &name : candidates) {
@@ -955,8 +981,8 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
         rows.append(row);
     }
 
-    if (rows != m_topProcesses) {
-        m_topProcesses = rows;
-        emit topProcessesChanged();
+    if (rows != m_rankedRows) {
+        m_rankedRows = rows;
+        applyProcessCount();
     }
 }

@@ -10,7 +10,11 @@ Window {
 
     visible: false
     width: 216
-    height: 194
+    // Высота подстраивается под список процессов: строка — 14 px плюс 2 px
+    // зазора. Панель центрируется по содержимому, поэтому при увеличении
+    // числа процессов окно растёт вниз, а содержимое остаётся по центру.
+    readonly property int baseHeight: 194
+    height: baseHeight + Math.max(0, monitor.processCount - monitor.processCountMin) * 16
     title: "SysMon"
     color: "transparent"
 
@@ -29,6 +33,7 @@ Window {
         updateInterval: 1000
 
         onCpuFrequencyCeilingChanged: cfg.clockCeiling = monitor.cpuFrequencyCeilingMhz
+        onProcessCountChanged: if (win.ready) cfg.processCount = monitor.processCount
     }
 
     Settings {
@@ -42,6 +47,9 @@ Window {
         property real clockCeiling: 0
         // Стоит ли виджет поверх остальных окон.
         property bool onTop: true
+        // Сколько процессов показывать в списке (SystemMonitor ограничивает
+        // значение диапазоном 4…16).
+        property int processCount: 4
     }
 
     Shortcut {
@@ -117,6 +125,10 @@ Window {
         // шкале не приходилось заново искать турбо-частоту после каждого старта.
         if (cfg.clockCeiling > 0)
             monitor.seedFrequencyCeiling(cfg.clockCeiling)
+
+        // C++ сам зажимает значение в 4…16: в настройках может оказаться
+        // что угодно после ручного редактирования реестра или конфига.
+        monitor.processCount = cfg.processCount
 
         if (cfg.hasPosition && win.isOnAnyScreen(cfg.winX, cfg.winY)) {
             win.x = cfg.winX
@@ -491,6 +503,17 @@ Window {
         }
     }
 
+    // Фон выпадающего окна меню (основного и подменю). Намеренно непрозрачный:
+    // полупрозрачное меню поверх полупрозрачного виджета выглядело
+    // нарисованным под ним.
+    component MenuSurface: Rectangle {
+        implicitWidth: 204
+        color: "#10141C"
+        radius: 10
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.10)
+    }
+
     Menu {
         id: ctxMenu
         popupType: Popup.Window
@@ -518,15 +541,13 @@ Window {
         // оставляет в palette.windowText, поэтому на светлой палитре получался
         // почти белый текст на белой подсветке. MenuEntry задаёт цвет подсветки
         // явно, а не через эту роль палитры.
-        background: Rectangle {
-            implicitWidth: 204
-            // Намеренно непрозрачный: полупрозрачное меню поверх
-            // полупрозрачного виджета выглядело нарисованным под ним.
-            color: "#10141C"
-            radius: 10
-            border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.10)
-        }
+        background: MenuSurface {}
+
+        // Объявленные ниже MenuEntry рисуются сами, а строка подменю — нет:
+        // Menu это Popup, а не Item, поэтому в списке родительского меню её
+        // рисует делегат. Без своего делегата пункт «Процессов в списке»
+        // выбивался бы из стиля остальных строк (подсветка Basic).
+        delegate: Component { MenuEntry {} }
 
         MenuEntry {
             text: win.opacityMark(1.0) + "Без прозрачности"
@@ -550,6 +571,49 @@ Window {
         MenuEntry {
             text: win.toggleMark(win.onTop) + "Поверх всех окон"
             onTriggered: win.onTop = !win.onTop
+        }
+
+        MenuSeparator {}
+
+        // Длина списка процессов: 4…16. Пункты создаются Instantiator-ом и
+        // добавляются в меню через insertItem — Repeater внутри Menu не
+        // наполняет contentModel, это работает только для Items.
+        Menu {
+            id: processCountMenu
+            title: "Процессов в списке: " + monitor.processCount
+
+            font.family: "Segoe UI"
+            font.pixelSize: 12
+            palette.windowText: "#E8EBF2"
+            palette.text: "#E8EBF2"
+            palette.highlight: "#3B82F6"
+            palette.highlightedText: "#FFFFFF"
+
+            background: MenuSurface {}
+
+            // Подменю — отдельный попап, и виджет с основным меню могут
+            // оказаться выше него в верхнем слое; поднимаем так же, как
+            // основное меню.
+            onOpened: {
+                PopupHelper.raiseOnTop()
+                popupRaiseTimer.restart()
+            }
+            onClosed: popupRaiseTimer.stop()
+
+            Instantiator {
+                model: monitor.processCountMax - monitor.processCountMin + 1
+
+                delegate: MenuEntry {
+                    required property int index
+                    readonly property int value: monitor.processCountMin + index
+
+                    text: win.toggleMark(monitor.processCount === value) + value
+                    onTriggered: monitor.processCount = value
+                }
+
+                onObjectAdded: (index, object) => processCountMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => processCountMenu.removeItem(object)
+            }
         }
 
         MenuSeparator {}

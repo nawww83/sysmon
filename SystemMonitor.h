@@ -38,9 +38,17 @@ class SystemMonitor : public QObject
     Q_PROPERTY(qreal memoryUsedGb READ memoryUsedGb NOTIFY memoryChanged FINAL)
     Q_PROPERTY(qreal memoryTotalGb READ memoryTotalGb NOTIFY memoryChanged FINAL)
     Q_PROPERTY(QVariantList topProcesses READ topProcesses NOTIFY topProcessesChanged FINAL)
+    Q_PROPERTY(int processCount READ processCount WRITE setProcessCount NOTIFY processCountChanged FINAL)
+    Q_PROPERTY(int processCountMin READ processCountMin CONSTANT FINAL)
+    Q_PROPERTY(int processCountMax READ processCountMax CONSTANT FINAL)
     Q_PROPERTY(int updateInterval READ updateInterval WRITE setUpdateInterval NOTIFY updateIntervalChanged FINAL)
 
 public:
+    //! Bounds of the process list length selectable from the context menu.
+    static constexpr int kMinProcessCount = 4;
+    static constexpr int kMaxProcessCount = 16;
+    static constexpr int kDefaultProcessCount = 4;
+
     explicit SystemMonitor(QObject *parent = nullptr);
     ~SystemMonitor() override;
 
@@ -51,6 +59,10 @@ public:
     qreal memoryUsedGb() const { return m_memoryUsedGb; }
     qreal memoryTotalGb() const { return m_memoryTotalGb; }
     QVariantList topProcesses() const { return m_topProcesses; }
+    int processCount() const { return m_processCount; }
+    void setProcessCount(int count);
+    static constexpr int processCountMin() { return kMinProcessCount; }
+    static constexpr int processCountMax() { return kMaxProcessCount; }
 
     int updateInterval() const;
     void setUpdateInterval(int msec);
@@ -65,11 +77,14 @@ signals:
     void memoryLoadChanged();
     void memoryChanged();
     void topProcessesChanged();
+    void processCountChanged();
     void updateIntervalChanged();
 
 private:
     void sample();
     void updateTopProcesses(quint64 totalCpuDelta);
+    //! Publishes the first m_processCount rows of the last ranking.
+    void applyProcessCount();
 
     QTimer m_timer;
     qreal m_cpuLoad = 0.0;
@@ -85,6 +100,11 @@ private:
     qreal m_memoryUsedGb = 0.0;
     qreal m_memoryTotalGb = 0.0;
     QVariantList m_topProcesses;
+    // Full ranked pool (up to kMaxProcessCount rows) from the last process
+    // sample. Changing processCount only slices this list, so the new length
+    // takes effect immediately instead of waiting for the next sample.
+    QVariantList m_rankedRows;
+    int m_processCount = kDefaultProcessCount;
 #ifdef Q_OS_WIN
     // ProcessorCounterReader is only defined on Windows, so the owning pointer
     // must not be compiled elsewhere (a unique_ptr of an incomplete type breaks
