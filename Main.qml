@@ -28,12 +28,20 @@ Window {
     property real panelOpacity: 0.70
     property bool ready: false
 
+    // Segoe UI есть только в Windows; в Linux берётся системный шрифт из
+    // Qt.application.font, чтобы не зависеть от запасного сопоставления шрифтов.
+    readonly property string uiFont: Qt.platform.os === "windows" ? "Segoe UI"
+                                                                  : Qt.application.font.family
+
     SystemMonitor {
         id: monitor
         updateInterval: 1000
 
         onCpuFrequencyCeilingChanged: cfg.clockCeiling = monitor.cpuFrequencyCeilingMhz
-        onProcessCountChanged: if (win.ready) cfg.processCount = monitor.processCount
+        onProcessCountChanged: {
+            if (win.ready)
+                cfg.processCount = monitor.processCount
+        }
     }
 
     Settings {
@@ -70,6 +78,17 @@ Window {
         const g = ScreenHelper.primaryAvailableGeometry()
         win.x = g.x + g.width - win.width - 24
         win.y = g.y + 24
+    }
+
+    // Не даёт окну выйти за рабочую область экрана, на котором оно находится.
+    // Нужно при увеличении числа процессов: окно растёт вниз и у нижнего края
+    // экрана иначе уехало бы под панель задач.
+    function keepOnScreen() {
+        const g = ScreenHelper.availableGeometryFor(win.x, win.y, win.width, win.height)
+        const maxX = Math.max(g.x, g.x + g.width - win.width)
+        const maxY = Math.max(g.y, g.y + g.height - win.height)
+        win.x = Math.max(g.x, Math.min(win.x, maxX))
+        win.y = Math.max(g.y, Math.min(win.y, maxY))
     }
 
     function opacityMark(value) {
@@ -143,6 +162,9 @@ Window {
 
     onXChanged: if (win.ready) positionSaveTimer.restart()
     onYChanged: if (win.ready) positionSaveTimer.restart()
+    // При смене числа процессов меняется высота окна: у нижнего края экрана
+    // окно поднимается, чтобы новые строки не ушли за рабочую область.
+    onHeightChanged: if (win.ready) win.keepOnScreen()
     onPanelOpacityChanged: if (win.ready) cfg.opacity = win.panelOpacity
     onOnTopChanged: {
         if (win.ready) {
@@ -274,7 +296,7 @@ Window {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "GHz"
                         color: "#B4BCCB"
-                        font.family: "Segoe UI"
+                        font.family: win.uiFont
                         font.pixelSize: 9
                         font.letterSpacing: 0.4
                         font.weight: Font.DemiBold
@@ -302,9 +324,13 @@ Window {
                 width: 198
 
                 Repeater {
-                    model: monitor.topProcesses
+                    model: monitor.processModel
 
                     Item {
+                        required property string name
+                        required property string cpu
+                        required property string memory
+
                         width: parent.width
                         height: 14
 
@@ -314,10 +340,10 @@ Window {
                             anchors.right: processPercent.left
                             anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData["name"]
+                            text: name
                             elide: Text.ElideRight
                             color: "#D2DAE7"
-                            font.family: "Segoe UI"
+                            font.family: win.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
                         }
@@ -331,9 +357,9 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 48
                             horizontalAlignment: Text.AlignRight
-                            text: modelData["memory"]
+                            text: memory
                             color: "#BCC8DB"
-                            font.family: "Segoe UI"
+                            font.family: win.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
                         }
@@ -347,9 +373,9 @@ Window {
                             // многопоточного процесса может быть «1200%».
                             width: 40
                             horizontalAlignment: Text.AlignRight
-                            text: modelData["cpu"]
+                            text: cpu
                             color: "#BCC8DB"
-                            font.family: "Segoe UI"
+                            font.family: win.uiFont
                             font.pixelSize: 11
                             font.weight: Font.Medium
                         }
@@ -377,7 +403,7 @@ Window {
                 anchors.centerIn: parent
                 text: "\u00D7"
                 color: "#EDEFF5"
-                font.family: "Segoe UI"
+                font.family: win.uiFont
                 font.pixelSize: 13
             }
 
@@ -452,7 +478,7 @@ Window {
             anchors.centerIn: ring
             text: Math.round(gauge.value * 100) + "%"
             color: "#F4F6FB"
-            font.family: "Segoe UI"
+            font.family: win.uiFont
             font.pixelSize: 17
             font.weight: Font.DemiBold
         }
@@ -463,7 +489,7 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             text: gauge.caption
             color: "#B4BCCB"
-            font.family: "Segoe UI"
+            font.family: win.uiFont
             font.pixelSize: 10
             font.letterSpacing: 1.8
             font.weight: Font.DemiBold
@@ -475,7 +501,7 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             text: gauge.detail
             color: "#CDD5E4"
-            font.family: "Segoe UI"
+            font.family: win.uiFont
             font.pixelSize: 10
             font.weight: Font.Medium
         }
@@ -517,7 +543,7 @@ Window {
     Menu {
         id: ctxMenu
         popupType: Popup.Window
-        font.family: "Segoe UI"
+        font.family: win.uiFont
         font.pixelSize: 12
 
         // И виджет, и этот попап живут в верхнем слое, но порядок внутри слоя
@@ -582,7 +608,7 @@ Window {
             id: processCountMenu
             title: "Процессов в списке: " + monitor.processCount
 
-            font.family: "Segoe UI"
+            font.family: win.uiFont
             font.pixelSize: 12
             palette.windowText: "#E8EBF2"
             palette.text: "#E8EBF2"

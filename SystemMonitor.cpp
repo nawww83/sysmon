@@ -514,6 +514,10 @@ bool readProcessEntries(QList<ProcessEntry> &entries)
 
         ProcessEntry item;
         item.pid = pid;
+        // utime already includes guest_time (time spent running a VM's vCPU),
+        // which matches /proc/stat, where user/nice include guest/guest_nice.
+        // cutime/cstime are left out on purpose: that is time of already
+        // reaped children, which are also counted on their own.
         item.cpuTicks = utime + stime;
         item.name = QString::fromLocal8Bit(stat.mid(commStart + 1, commEnd - commStart - 1));
 
@@ -623,6 +627,7 @@ bool ProcessorCounterReader::initialize()
         return false;
     }
 
+    m_primed = false;
     m_maxMhz = queryMaxFrequencyMhz();
     return true;
 }
@@ -657,6 +662,11 @@ void ProcessorCounterReader::shutdown()
         m_query = nullptr;
         m_counter = nullptr;
     }
+    // Reset the whole state, not just the handles: after a failed initialize()
+    // or a later shutdown() a repeated initialize() must start from a clean
+    // query (a stale m_primed would skip the priming sample of the new query).
+    m_primed = false;
+    m_maxMhz = 0.0;
 }
 #endif
 
@@ -717,11 +727,7 @@ void SystemMonitor::setProcessCount(int count)
 
 void SystemMonitor::applyProcessCount()
 {
-    const QVariantList shown = m_rankedRows.mid(0, m_processCount);
-    if (shown == m_topProcesses)
-        return;
-    m_topProcesses = shown;
-    emit topProcessesChanged();
+    m_processModel.setRows(m_rankedRows.mid(0, m_processCount));
 }
 
 void SystemMonitor::seedFrequencyCeiling(qreal mhz)
@@ -831,9 +837,12 @@ void SystemMonitor::sample()
     }
 
     // Accumulate CPU time between process samples so the percentages always
-    // refer to the interval they were measured over.
+    // refer to the interval they were measured over. The first sample only
+    // records the per-process baseline; the following tick computes the real
+    // shares over a one-second interval, after which the normal cadence
+    // (kProcessSampleTicks) takes over.
     m_processCpuDelta += totalCpuDelta;
-    if (++m_processTickCounter >= kProcessSampleTicks) {
+    if (++m_processTickCounter >= kProcessSampleTicks || !m_hasProcessCpuValue) {
         m_processTickCounter = 0;
         const quint64 delta = m_processCpuDelta;
         m_processCpuDelta = 0;
@@ -867,6 +876,8 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
     // процессу посчитать не из чего, и честный процент равен «неизвестно».
     // Нули в этот момент были бы ложью — виджет стартовал бы с четырёх «0%».
     const bool hasCpuBaseline = !m_prevProcessTimes.isEmpty();
+    if (hasCpuBaseline)
+        m_hasProcessCpuValue = true;
 
     QHash<QString, Usage> byName;
     QHash<quint32, quint64> currentTimes;
@@ -960,7 +971,7 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
 
     // The whole ranked pool is kept (not just the visible prefix), so the
     // context menu can change the list length without waiting for a new sample.
-    QVariantList rows;
+    QVector<ProcessRow> rows;
     rows.reserve(candidates.size());
     for (const QString &name : candidates) {
         const Usage &usage = byName[name];
@@ -970,14 +981,13 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
         if (displayName.size() > 4 && displayName.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive))
             displayName.chop(4);
 
-        QVariantMap row;
-        row.insert(QStringLiteral("name"), displayName);
+        ProcessRow row;
+        row.name = displayName;
         // usage.cpu — доля от всей машины; колонка показывает ядра, чтобы на
         // многоядерном хосте число не схлопывалось в «0%».
-        row.insert(QStringLiteral("cpu"),
-                   hasCpuBaseline ? formatProcessCpu(usage.cpu * processCpuDisplayScale())
-                                  : QStringLiteral("—"));
-        row.insert(QStringLiteral("memory"), formatProcessMemory(usage.memory));
+        row.cpu = hasCpuBaseline ? formatProcessCpu(usage.cpu * processCpuDisplayScale())
+                                 : QStringLiteral("—");
+        row.memory = formatProcessMemory(usage.memory);
         rows.append(row);
     }
 

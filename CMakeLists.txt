@@ -21,6 +21,8 @@ qt_add_qml_module(sysmon_widget
     SOURCES
         SystemMonitor.h
         SystemMonitor.cpp
+        ProcessListModel.h
+        ProcessListModel.cpp
         ScreenHelper.h
         ScreenHelper.cpp
         PopupHelper.h

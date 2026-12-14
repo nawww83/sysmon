@@ -1,9 +1,11 @@
 #pragma once
 
+#include "ProcessListModel.h"
+
 #include <QHash>
 #include <QObject>
 #include <QTimer>
-#include <QVariantList>
+#include <QVector>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <memory>
@@ -37,7 +39,7 @@ class SystemMonitor : public QObject
     Q_PROPERTY(qreal memoryLoad READ memoryLoad NOTIFY memoryLoadChanged FINAL)
     Q_PROPERTY(qreal memoryUsedGb READ memoryUsedGb NOTIFY memoryChanged FINAL)
     Q_PROPERTY(qreal memoryTotalGb READ memoryTotalGb NOTIFY memoryChanged FINAL)
-    Q_PROPERTY(QVariantList topProcesses READ topProcesses NOTIFY topProcessesChanged FINAL)
+    Q_PROPERTY(ProcessListModel *processModel READ processModel CONSTANT FINAL)
     Q_PROPERTY(int processCount READ processCount WRITE setProcessCount NOTIFY processCountChanged FINAL)
     Q_PROPERTY(int processCountMin READ processCountMin CONSTANT FINAL)
     Q_PROPERTY(int processCountMax READ processCountMax CONSTANT FINAL)
@@ -58,7 +60,7 @@ public:
     qreal memoryLoad() const { return m_memoryLoad; }
     qreal memoryUsedGb() const { return m_memoryUsedGb; }
     qreal memoryTotalGb() const { return m_memoryTotalGb; }
-    QVariantList topProcesses() const { return m_topProcesses; }
+    ProcessListModel *processModel() { return &m_processModel; }
     int processCount() const { return m_processCount; }
     void setProcessCount(int count);
     static constexpr int processCountMin() { return kMinProcessCount; }
@@ -76,7 +78,6 @@ signals:
     void cpuFrequencyCeilingChanged();
     void memoryLoadChanged();
     void memoryChanged();
-    void topProcessesChanged();
     void processCountChanged();
     void updateIntervalChanged();
 
@@ -99,11 +100,11 @@ private:
     qreal m_memoryLoad = 0.0;
     qreal m_memoryUsedGb = 0.0;
     qreal m_memoryTotalGb = 0.0;
-    QVariantList m_topProcesses;
+    ProcessListModel m_processModel;
     // Full ranked pool (up to kMaxProcessCount rows) from the last process
     // sample. Changing processCount only slices this list, so the new length
     // takes effect immediately instead of waiting for the next sample.
-    QVariantList m_rankedRows;
+    QVector<ProcessRow> m_rankedRows;
     int m_processCount = kDefaultProcessCount;
 #ifdef Q_OS_WIN
     // ProcessorCounterReader is only defined on Windows, so the owning pointer
@@ -117,6 +118,10 @@ private:
     QHash<quint32, quint64> m_prevProcessTimes;
     quint64 m_processCpuDelta = 0;
     int m_processTickCounter = 0;
+    // True once process CPU shares have been computed from two samples.
+    // Until then processes are sampled on every tick so the placeholder "—"
+    // is replaced by real percentages after the first second, not after three.
+    bool m_hasProcessCpuValue = false;
 
     quint64 m_prevIdle = 0;
     quint64 m_prevTotal = 0;
