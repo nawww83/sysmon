@@ -114,8 +114,25 @@ sysmon_widget/
 ├── SystemMonitor.h/.cpp  — CPU/RAM и топ процессов через Win32/NT API или /proc
 ├── ScreenHelper.h/.cpp   — доступ к геометрии экранов из QML
 ├── PopupHelper.h/.cpp    — слой «поверх всех» и поднятие окна меню
-└── deploy.ps1            — сборка + развёртывание готовой папки
+├── deploy.ps1            — сборка + развёртывание готовой папки
+└── assets/
+    ├── make_icon.py      — исходник иконки (рисует PNG/ICO/SVG через Pillow)
+    ├── icon.svg          — векторная иконка
+    ├── icon.png          — 1024×1024, значок окна (ресурс Qt)
+    ├── icon.ico          — 16…256 px, значок sysmon_widget.exe
+    └── icon.rc.in        — шаблон Windows-ресурса, заполняется CMake
 ```
+
+Иконка — тёмная плитка с двумя кольцами в цветах виджета (синее кольцо CPU,
+зелёное — RAM). Чтобы изменить её, достаточно поправить параметры в начале
+`assets/make_icon.py` и перегенерировать файлы:
+
+```powershell
+python assets/make_icon.py
+```
+
+Для сборки нужен только Pillow (`pip install pillow`); сама сборка проекта от
+Python не зависит.
 
 ## Сборка
 

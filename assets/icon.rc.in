@@ -1,0 +1,4 @@
+// Ресурсы Windows: значок, который Explorer показывает у sysmon_widget.exe.
+// Подставляется из CMake (configure_file), потому что windres раскрывает
+// относительные пути от каталога сборки.
+IDI_ICON1 ICON "@APP_ICON_ICO@"

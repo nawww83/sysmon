@@ -43,6 +43,29 @@ set_target_properties(sysmon_widget PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
 )
 
+# ---------------------------------------------------------------- иконка
+
+# Иконка в ресурсах Qt: из неё берётся значок окна (файловый менеджер,
+# переключатель окон). Значок самого .exe на Windows вшивается через .rc.
+qt_add_resources(sysmon_widget "app_icon"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    FILES
+        assets/icon.png
+)
+
+if(WIN32)
+    enable_language(RC)
+    # windres ищет файл иконки относительно каталога сборки, поэтому путь
+    # подставляется абсолютным.
+    set(APP_ICON_ICO "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico")
+    configure_file(assets/icon.rc.in "${CMAKE_CURRENT_BINARY_DIR}/icon.rc" @ONLY)
+    target_sources(sysmon_widget PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/icon.rc" PROPERTIES
+        OBJECT_DEPENDS "${APP_ICON_ICO}"
+    )
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS sysmon_widget
     BUNDLE DESTINATION .
