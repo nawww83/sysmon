@@ -83,7 +83,7 @@ signals:
 
 private:
     void sample();
-    void updateTopProcesses(quint64 totalCpuDelta);
+    bool updateTopProcesses(quint64 totalCpuDelta);
     //! Publishes the first m_processCount rows of the last ranking.
     void applyProcessCount();
 

@@ -38,7 +38,7 @@ Window {
         id: monitor
         updateInterval: 1000
 
-        onCpuFrequencyCeilingChanged: cfg.clockCeiling = monitor.cpuFrequencyCeilingMhz
+        onCpuFrequencyCeilingChanged: cfg.confirmedClockCeiling = monitor.cpuFrequencyCeilingMhz
         onProcessCountChanged: {
             if (win.ready)
                 cfg.processCount = monitor.processCount
@@ -52,8 +52,8 @@ Window {
         property int winX: 0
         property int winY: 0
         property real opacity: 0.70
-        // Самая высокая частота ЦП, которую видели; до неё масштабируется шкала.
-        property real clockCeiling: 0
+        // Старый clockCeiling мог сохранить одиночный всплеск; учим потолок заново.
+        property real confirmedClockCeiling: 0
         // Стоит ли виджет поверх остальных окон.
         property bool onTop: true
         // Сколько процессов показывать в списке (SystemMonitor ограничивает
@@ -63,7 +63,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+Q"
-        onActivated: Qt.quit()
+        onActivated: win.quit()
     }
 
     // -------------------------------------------------------------- помощники
@@ -143,8 +143,8 @@ Window {
 
         // Восстанавливаем потолок частоты, изученный в прошлых запусках, чтобы
         // шкале не приходилось заново искать турбо-частоту после каждого старта.
-        if (cfg.clockCeiling > 0)
-            monitor.seedFrequencyCeiling(cfg.clockCeiling)
+        if (cfg.confirmedClockCeiling > 0)
+            monitor.seedFrequencyCeiling(cfg.confirmedClockCeiling)
 
         // C++ сам зажимает значение в 4…16: в настройках может оказаться
         // что угодно после ручного редактирования реестра или конфига.
@@ -163,6 +163,7 @@ Window {
 
     onXChanged: if (win.ready) positionSaveTimer.restart()
     onYChanged: if (win.ready) positionSaveTimer.restart()
+    onClosing: win.savePendingPosition()
     // При смене числа процессов меняется высота окна: у нижнего края экрана
     // окно поднимается, чтобы новые строки не ушли за рабочую область.
     onHeightChanged: if (win.ready) win.keepOnScreen()
@@ -175,14 +176,28 @@ Window {
     }
     onVisibleChanged: if (visible) win.applyTopmost()
 
+    function savePosition() {
+        cfg.winX = win.x
+        cfg.winY = win.y
+        cfg.hasPosition = true
+    }
+
+    function savePendingPosition() {
+        if (!positionSaveTimer.running)
+            return
+        positionSaveTimer.stop()
+        win.savePosition()
+    }
+
+    function quit() {
+        win.savePendingPosition()
+        Qt.quit()
+    }
+
     Timer {
         id: positionSaveTimer
         interval: 600
-        onTriggered: {
-            cfg.winX = win.x
-            cfg.winY = win.y
-            cfg.hasPosition = true
-        }
+        onTriggered: win.savePosition()
     }
 
     Timer {
@@ -413,7 +428,7 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: Qt.quit()
+                onClicked: win.quit()
             }
         }
     }
@@ -653,7 +668,7 @@ Window {
 
         MenuEntry {
             text: "Выход"
-            onTriggered: Qt.quit()
+            onTriggered: win.quit()
         }
     }
 

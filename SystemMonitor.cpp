@@ -251,8 +251,54 @@ bool queryProcessInformation(QByteArray &buffer)
 
 // Windows backend ----------------------------------------------------------
 
+bool readCpuTimesAllGroups(WORD groupCount, CpuTimes &times)
+{
+    using QueryByGroup = NTSTATUS(NTAPI *)(ULONG, PVOID, ULONG, PVOID, ULONG, PULONG);
+    static const auto queryByGroup = reinterpret_cast<QueryByGroup>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformationEx"));
+    if (!queryByGroup)
+        return false;
+
+    // SystemProcessorPerformanceInformation has one fixed-size entry per logical CPU.
+    struct ProcessorTimes {
+        LARGE_INTEGER idle;
+        LARGE_INTEGER kernel;
+        LARGE_INTEGER user;
+        LARGE_INTEGER reserved[2];
+        ULONG reservedCount;
+    };
+    static_assert(sizeof(ProcessorTimes) == 48);
+    constexpr ULONG kSystemProcessorPerformanceInformation = 8;
+
+    CpuTimes sum;
+    for (WORD group = 0; group < groupCount; ++group) {
+        const DWORD count = GetActiveProcessorCount(group);
+        if (count == 0)
+            return false;
+
+        QVarLengthArray<ProcessorTimes, 64> counters(count);
+        const ULONG size = ULONG(count * sizeof(ProcessorTimes));
+        ULONG returnedSize = 0;
+        if (queryByGroup(kSystemProcessorPerformanceInformation, &group, sizeof(group),
+                         counters.data(), size, &returnedSize) != 0 || returnedSize != size)
+            return false;
+
+        for (const ProcessorTimes &cpu : counters) {
+            sum.idle += quint64(cpu.idle.QuadPart);
+            // As with GetSystemTimes, kernel time includes idle time.
+            sum.total += quint64(cpu.kernel.QuadPart) + quint64(cpu.user.QuadPart);
+        }
+    }
+    times = sum;
+    return true;
+}
+
 bool readCpuTimes(CpuTimes &times)
 {
+    const WORD groupCount = GetActiveProcessorGroupCount();
+    if (groupCount != 1)
+        return groupCount > 1 && readCpuTimesAllGroups(groupCount, times);
+
     FILETIME idleTime{};
     FILETIME kernelTime{};
     FILETIME userTime{};
@@ -734,7 +780,7 @@ void SystemMonitor::seedFrequencyCeiling(qreal mhz)
 {
     // Restored from the previous run; only ever raises the ceiling, so a
     // stale value cannot shrink the scale below what this machine can do.
-    if (mhz > m_cpuFrequencyCeilingMhz) {
+    if (std::isfinite(mhz) && mhz > m_cpuFrequencyCeilingMhz) {
         m_cpuFrequencyCeilingMhz = mhz;
         emit cpuFrequencyCeilingChanged();
     }
@@ -745,17 +791,19 @@ void SystemMonitor::sample()
     // Total CPU time consumed by all cores since the previous tick. Also serves
     // as the denominator when ranking processes by CPU.
     quint64 totalCpuDelta = 0;
+    bool hasCpuInterval = false;
 
     CpuTimes cpuTimes;
-    if (readCpuTimes(cpuTimes)) {
-        if (m_hasCpuSample) {
+    const bool hasCpuSample = readCpuTimes(cpuTimes);
+    if (hasCpuSample) {
+        if (m_hasCpuSample && cpuTimes.idle >= m_prevIdle && cpuTimes.total >= m_prevTotal) {
             const quint64 idleDelta = cpuTimes.idle - m_prevIdle;
             const quint64 totalDelta = cpuTimes.total - m_prevTotal;
-            totalCpuDelta = totalDelta;
+            hasCpuInterval = idleDelta <= totalDelta;
 
-            if (totalDelta > 0) {
+            if (hasCpuInterval && totalDelta > 0) {
+                totalCpuDelta = totalDelta;
                 qreal load = qreal(totalDelta - idleDelta) / qreal(totalDelta);
-                load = qBound<qreal>(0.0, load, 1.0);
                 if (m_hasCpuValue)
                     load = m_cpuLoad * kCpuSmoothing + load * (1.0 - kCpuSmoothing);
                 m_hasCpuValue = true;
@@ -769,7 +817,14 @@ void SystemMonitor::sample()
 
         m_prevIdle = cpuTimes.idle;
         m_prevTotal = cpuTimes.total;
-        m_hasCpuSample = true;
+    }
+    m_hasCpuSample = hasCpuSample;
+
+    // Rebase both sides of the process calculation after a broken CPU interval.
+    if (!hasCpuInterval) {
+        m_prevProcessTimes.clear();
+        m_processCpuDelta = 0;
+        m_hasProcessCpuValue = false;
     }
 
     qreal frequencyMhz = 0.0;
@@ -788,7 +843,7 @@ void SystemMonitor::sample()
     if (frequencyMhz <= 0.0)
         frequencyMhz = m_fallbackFrequencyMhz;
 
-    if (frequencyMhz > 0.0) {
+    if (std::isfinite(frequencyMhz) && frequencyMhz > 0.0) {
         // Learn the real boost ceiling of this machine from the live counter:
         // the OS reports the base clock only, while the live counter goes above
         // it when the package boosts. The value has to show up in two
@@ -797,8 +852,9 @@ void SystemMonitor::sample()
         // twitch.
         const qreal candidate = std::ceil(frequencyMhz / 10.0) * 10.0;
         if (candidate > m_cpuFrequencyCeilingMhz * 1.02) {
-            if (candidate <= m_pendingCeilingMhz * 1.02) {
-                m_cpuFrequencyCeilingMhz = qMax(candidate, m_pendingCeilingMhz);
+            const qreal confirmed = qMin(candidate, m_pendingCeilingMhz);
+            if (qMax(candidate, m_pendingCeilingMhz) <= confirmed * 1.02) {
+                m_cpuFrequencyCeilingMhz = confirmed;
                 m_pendingCeilingMhz = 0.0;
                 emit cpuFrequencyCeilingChanged();
             } else {
@@ -814,6 +870,8 @@ void SystemMonitor::sample()
             m_cpuFrequencyMhz = frequencyMhz;
             emit cpuFrequencyChanged();
         }
+    } else {
+        m_pendingCeilingMhz = 0.0;
     }
 
     MemoryInfo memory;
@@ -844,9 +902,10 @@ void SystemMonitor::sample()
     m_processCpuDelta += totalCpuDelta;
     if (++m_processTickCounter >= kProcessSampleTicks || !m_hasProcessCpuValue) {
         m_processTickCounter = 0;
-        const quint64 delta = m_processCpuDelta;
-        m_processCpuDelta = 0;
-        updateTopProcesses(delta);
+        // A failed process read leaves its baseline intact, so the system
+        // denominator must keep accumulating from that same baseline.
+        if (updateTopProcesses(m_processCpuDelta))
+            m_processCpuDelta = 0;
     }
 }
 
@@ -861,7 +920,7 @@ void SystemMonitor::sample()
  * \c kMemoryWeight), so the heaviest process ends up at the top of the widget.
  * The number of rows published from the ranking is \c m_processCount.
  */
-void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
+bool SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
 {
     struct Usage {
         qreal cpu = 0.0;    // share of the whole machine, 0..1
@@ -870,13 +929,13 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
 
     QList<ProcessEntry> entries;
     if (!readProcessEntries(entries))
-        return;
+        return false;
 
     // На самом первом вызове предыдущих времён ещё нет: дельту по каждому
     // процессу посчитать не из чего, и честный процент равен «неизвестно».
     // Нули в этот момент были бы ложью — виджет стартовал бы с четырёх «0%».
-    const bool hasCpuBaseline = !m_prevProcessTimes.isEmpty();
-    if (hasCpuBaseline)
+    const bool hasCpuValue = totalCpuDelta > 0 && !m_prevProcessTimes.isEmpty();
+    if (hasCpuValue)
         m_hasProcessCpuValue = true;
 
     QHash<QString, Usage> byName;
@@ -985,8 +1044,8 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
         row.name = displayName;
         // usage.cpu — доля от всей машины; колонка показывает ядра, чтобы на
         // многоядерном хосте число не схлопывалось в «0%».
-        row.cpu = hasCpuBaseline ? formatProcessCpu(usage.cpu * processCpuDisplayScale())
-                                 : QStringLiteral("—");
+        row.cpu = hasCpuValue ? formatProcessCpu(usage.cpu * processCpuDisplayScale())
+                              : QStringLiteral("—");
         row.memory = formatProcessMemory(usage.memory);
         rows.append(row);
     }
@@ -995,4 +1054,5 @@ void SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
         m_rankedRows = rows;
         applyProcessCount();
     }
+    return true;
 }
