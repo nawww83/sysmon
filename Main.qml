@@ -27,6 +27,7 @@ Window {
 
     property real panelOpacity: 0.70
     property bool ready: false
+    readonly property bool topmostSupported: PopupHelper.isAlwaysOnTopSupported()
 
     // Segoe UI есть только в Windows; в Linux берётся системный шрифт из
     // Qt.application.font, чтобы не зависеть от запасного сопоставления шрифтов.
@@ -138,7 +139,7 @@ Window {
 
     Component.onCompleted: {
         win.panelOpacity = Math.min(1.0, Math.max(0.2, cfg.opacity))
-        win.onTop = cfg.onTop
+        win.onTop = cfg.onTop && win.topmostSupported
 
         // Восстанавливаем потолок частоты, изученный в прошлых запусках, чтобы
         // шкале не приходилось заново искать турбо-частоту после каждого старта.
@@ -188,7 +189,7 @@ Window {
         id: topmostTimer
         interval: 0
         repeat: false
-        onTriggered: PopupHelper.setAlwaysOnTop(win.onTop)
+        onTriggered: PopupHelper.setAlwaysOnTop(win, win.onTop)
     }
 
     // ------------------------------------------------------------------- вид
@@ -552,7 +553,7 @@ Window {
         // поднимается на верх слоя (и ещё раз — после того, как клик, открывший
         // меню, будет полностью обработан).
         onOpened: {
-            PopupHelper.raiseOnTop()
+            PopupHelper.raiseOnTop(win)
             popupRaiseTimer.restart()
         }
         onClosed: popupRaiseTimer.stop()
@@ -595,6 +596,7 @@ Window {
         MenuSeparator {}
 
         MenuEntry {
+            enabled: win.topmostSupported
             text: win.toggleMark(win.onTop) + "Поверх всех окон"
             onTriggered: win.onTop = !win.onTop
         }
@@ -621,7 +623,7 @@ Window {
             // оказаться выше него в верхнем слое; поднимаем так же, как
             // основное меню.
             onOpened: {
-                PopupHelper.raiseOnTop()
+                PopupHelper.raiseOnTop(win)
                 popupRaiseTimer.restart()
             }
             onClosed: popupRaiseTimer.stop()
@@ -659,6 +661,6 @@ Window {
         id: popupRaiseTimer
         interval: 120
         repeat: false
-        onTriggered: PopupHelper.raiseOnTop()
+        onTriggered: PopupHelper.raiseOnTop(win)
     }
 }
