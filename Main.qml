@@ -69,10 +69,12 @@ Window {
     // -------------------------------------------------------------- помощники
 
     function isOnAnyScreen(px, py) {
-        const g = ScreenHelper.availableGeometryFor(px, py, win.width, win.height)
-        return px >= g.x - 24 && py >= g.y - 24
-                && px + win.width <= g.x + g.width + 24
-                && py + win.height <= g.y + g.height + 24
+        // Проверяем верхний левый угол: размер окна мог вырасти из-за
+        // сохранённого processCount, и тогда keepOnScreen() подвинет окно
+        // внутрь экрана вместо сброса позиции в угол.
+        const g = ScreenHelper.availableGeometryFor(px, py, 1, 1)
+        return px >= g.x - 24 && px <= g.x + g.width + 24
+                && py >= g.y - 24 && py <= g.y + g.height + 24
     }
 
     function moveToDefault() {
@@ -153,11 +155,13 @@ Window {
         if (cfg.hasPosition && win.isOnAnyScreen(cfg.winX, cfg.winY)) {
             win.x = cfg.winX
             win.y = cfg.winY
+            win.ready = true
+            win.keepOnScreen()
         } else {
             win.moveToDefault()
+            win.ready = true
         }
 
-        win.ready = true
         win.visible = true
     }
 
@@ -183,6 +187,7 @@ Window {
         cfg.winX = win.x
         cfg.winY = win.y
         cfg.hasPosition = true
+        cfg.sync()
     }
 
     function savePendingPosition() {
@@ -200,7 +205,7 @@ Window {
 
     Timer {
         id: positionSaveTimer
-        interval: 600
+        interval: 200
         onTriggered: win.savePosition()
     }
 
@@ -390,8 +395,8 @@ Window {
                             anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
                             // Шире, чем «82%»: в Linux шкала в ядрах, и у
-                            // многопоточного процесса может быть «1200%».
-                            width: 40
+                            // многопоточного процесса может быть «1600%».
+                            width: 46
                             horizontalAlignment: Text.AlignRight
                             text: cpu
                             color: "#BCC8DB"

@@ -50,8 +50,28 @@ void setTopmost(QWindow *window, bool on)
     if (!window->handle())
         return;
 
-    SetWindowPos(reinterpret_cast<HWND>(window->winId()),
-                 on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (on) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    } else if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) {
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+void raiseWindow(QWindow *window, bool topmost)
+{
+    if (!window->handle())
+        return;
+
+    setTopmost(window, topmost);
+    if (topmost)
+        return;
+
+    // HWND_NOTOPMOST only removes WS_EX_TOPMOST and is a no-op for a normal
+    // window, so explicitly lift the popup to the top of the normal layer.
+    SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOP, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 #endif
@@ -88,9 +108,8 @@ void PopupHelper::raiseOnTop(QObject *windowObject) const
     for (const OwnedPopup &popup : popups) {
         QWindow *window = popup.window;
 #ifdef Q_OS_WIN
-        // HWND_TOPMOST/HWND_NOTOPMOST переносит попап в нужный слой, даже
-        // если он уже был в противоположном.
-        setTopmost(window, topmost);
+        // Переносит попап в слой виджета и поднимает его выше виджета.
+        raiseWindow(window, topmost);
 #else
         // В X11 окно Qt::Popup создаётся с override-redirect, то есть и так
         // лежит выше всех управляемых окон и виджета в частности. Явный raise
