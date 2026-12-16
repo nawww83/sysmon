@@ -2,6 +2,7 @@
 
 #include "ProcessListModel.h"
 
+#include <QByteArray>
 #include <QHash>
 #include <QObject>
 #include <QTimer>
@@ -112,6 +113,10 @@ private:
     // in the destructor and in the constructor's unwind path).
     std::unique_ptr<ProcessorCounterReader> m_perfReader;
 #endif
+
+    // Reused snapshot buffer for the Windows process query, so the growing
+    // allocation is kept between samples instead of being redone every tick.
+    QByteArray m_processReadBuffer;
 
     // Per-PID kernel + user time from the previous tick, used to derive the
     // CPU share the process used since then.

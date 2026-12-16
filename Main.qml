@@ -163,7 +163,10 @@ Window {
 
     onXChanged: if (win.ready) positionSaveTimer.restart()
     onYChanged: if (win.ready) positionSaveTimer.restart()
-    onClosing: win.savePendingPosition()
+    onClosing: {
+        win.savePendingPosition()
+        cfg.sync()
+    }
     // При смене числа процессов меняется высота окна: у нижнего края экрана
     // окно поднимается, чтобы новые строки не ушли за рабочую область.
     onHeightChanged: if (win.ready) win.keepOnScreen()
@@ -191,6 +194,7 @@ Window {
 
     function quit() {
         win.savePendingPosition()
+        cfg.sync()
         Qt.quit()
     }
 

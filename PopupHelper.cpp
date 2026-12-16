@@ -3,6 +3,8 @@
 #include <QGuiApplication>
 #include <QWindow>
 
+#include <algorithm>
+
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #else
@@ -16,21 +18,24 @@ QWindow *windowFromObject(QObject *object)
     return qobject_cast<QWindow *>(object);
 }
 
-// Попап принадлежит виджету, если он сам или его родительская цепочка
-// попапов имеет transient-родителем окно виджета.
-bool isWidgetPopup(const QWindow *window, const QWindow *target)
+// Возвращает глубину попапа в цепочке виджета: 1 для основного меню, 2 для
+// подменю и т. д.; 0, если окно не принадлежит виджету. Более глубокие попапы
+// поднимаются последними, чтобы подменю всегда оставалось выше родителя.
+int widgetPopupDepth(const QWindow *window, const QWindow *target)
 {
     if (!window || !target || window == target || window->type() != Qt::Popup)
-        return false;
+        return 0;
 
+    int depth = 1;
     for (const QWindow *parent = window->transientParent(); parent;
          parent = parent->transientParent()) {
         if (parent == target)
-            return true;
+            return depth;
         if (parent->type() != Qt::Popup)
             break;
+        ++depth;
     }
-    return false;
+    return 0;
 }
 
 #ifdef Q_OS_WIN
@@ -63,11 +68,25 @@ void PopupHelper::raiseOnTop(QObject *windowObject) const
     const bool topmost = isTopmost(target);
 #endif
 
+    struct OwnedPopup {
+        QWindow *window = nullptr;
+        int depth = 0;
+    };
+    QList<OwnedPopup> popups;
     const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
     for (QWindow *window : windows) {
-        if (!window->isVisible() || !isWidgetPopup(window, target))
+        if (!window->isVisible())
             continue;
+        const int depth = widgetPopupDepth(window, target);
+        if (depth > 0)
+            popups.append({window, depth});
+    }
+    std::stable_sort(popups.begin(), popups.end(), [](const OwnedPopup &lhs, const OwnedPopup &rhs) {
+        return lhs.depth < rhs.depth;
+    });
 
+    for (const OwnedPopup &popup : popups) {
+        QWindow *window = popup.window;
 #ifdef Q_OS_WIN
         // HWND_TOPMOST/HWND_NOTOPMOST переносит попап в нужный слой, даже
         // если он уже был в противоположном.
@@ -111,7 +130,7 @@ void PopupHelper::setAlwaysOnTop(QObject *windowObject, bool on) const
     const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
     for (QWindow *window : windows) {
         const bool isTarget = (window == target);
-        if (!isTarget && !isWidgetPopup(window, target))
+        if (!isTarget && widgetPopupDepth(window, target) == 0)
             continue;
 
         if (isTarget) {

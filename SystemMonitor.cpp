@@ -53,7 +53,7 @@ bool readMemoryInfo(MemoryInfo &info);
 qreal readCpuFrequencyMhz();
 //! Nominal (non-turbo) clock reported by the OS, 0 if unknown.
 qreal readCpuBaseFrequencyMhz();
-bool readProcessEntries(QList<ProcessEntry> &entries);
+bool readProcessEntries(QList<ProcessEntry> &entries, QByteArray &buffer);
 
 // A process row is laid out as two fixed columns so the numbers line up from
 // row to row: the CPU share in cores (100 % = one fully loaded core, the way
@@ -73,18 +73,15 @@ QString formatProcessCpu(qreal cpuCores)
  */
 qreal processCpuDisplayScale()
 {
-    static const qreal scale = [] {
 #ifdef Q_OS_WIN
-        const DWORD count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-        return count > 0 ? qreal(count) : 1.0;
+    const DWORD count = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return count > 0 ? qreal(count) : 1.0;
 #elif defined(Q_OS_LINUX)
-        const long count = ::sysconf(_SC_NPROCESSORS_ONLN);
-        return count > 0 ? qreal(count) : 1.0;
+    const long count = ::sysconf(_SC_NPROCESSORS_ONLN);
+    return count > 0 ? qreal(count) : 1.0;
 #else
-        return 1.0;
+    return 1.0;
 #endif
-    }();
-    return scale;
 }
 
 QString formatProcessMemory(quint64 memoryBytes)
@@ -234,9 +231,10 @@ bool queryProcessInformation(QByteArray &buffer)
     if (!query)
         return false;
 
-    ULONG size = 256 * 1024;
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        buffer.resize(int(size));
+    constexpr ULONG kInitialSize = 256 * 1024;
+    ULONG size = buffer.size() > qsizetype(kInitialSize) ? ULONG(buffer.size()) : kInitialSize;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        buffer.resize(qsizetype(size));
 
         ULONG needed = 0;
         const NTSTATUS status = query(kSystemProcessInformation, buffer.data(), size, &needed);
@@ -280,10 +278,13 @@ bool readCpuTimesAllGroups(WORD groupCount, CpuTimes &times)
         const ULONG size = ULONG(count * sizeof(ProcessorTimes));
         ULONG returnedSize = 0;
         if (queryByGroup(kSystemProcessorPerformanceInformation, &group, sizeof(group),
-                         counters.data(), size, &returnedSize) != 0 || returnedSize != size)
+                         counters.data(), size, &returnedSize) != 0 || returnedSize == 0
+            || returnedSize > size || returnedSize % sizeof(ProcessorTimes) != 0)
             return false;
 
-        for (const ProcessorTimes &cpu : counters) {
+        const int returnedCount = int(returnedSize / sizeof(ProcessorTimes));
+        for (int i = 0; i < returnedCount; ++i) {
+            const ProcessorTimes &cpu = counters[i];
             sum.idle += quint64(cpu.idle.QuadPart);
             // As with GetSystemTimes, kernel time includes idle time.
             sum.total += quint64(cpu.kernel.QuadPart) + quint64(cpu.user.QuadPart);
@@ -336,9 +337,8 @@ qreal readCpuBaseFrequencyMhz()
 // Fills \a entries with one raw row per process. CPU times have to be compared
 // with the previous sample, which happens in updateTopProcesses() so both
 // platforms share that logic.
-bool readProcessEntries(QList<ProcessEntry> &entries)
+bool readProcessEntries(QList<ProcessEntry> &entries, QByteArray &buffer)
 {
-    QByteArray buffer;
     if (!queryProcessInformation(buffer))
         return false;
 
@@ -519,8 +519,10 @@ qreal readCpuBaseFrequencyMhz()
     return qreal(maxKhz) / 1000.0;
 }
 
-bool readProcessEntries(QList<ProcessEntry> &entries)
+bool readProcessEntries(QList<ProcessEntry> &entries, QByteArray &buffer)
 {
+    Q_UNUSED(buffer);
+
     const long pageSize = ::sysconf(_SC_PAGESIZE);
     const quint64 pageBytes = pageSize > 0 ? quint64(pageSize) : quint64(4096);
 
@@ -928,7 +930,7 @@ bool SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
     };
 
     QList<ProcessEntry> entries;
-    if (!readProcessEntries(entries))
+    if (!readProcessEntries(entries, m_processReadBuffer))
         return false;
 
     // На самом первом вызове предыдущих времён ещё нет: дельту по каждому
@@ -970,7 +972,7 @@ bool SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
     std::sort(byCpu.begin(), byCpu.end(), [&byName, &nameLess](const QString &lhs, const QString &rhs) {
         const Usage &a = byName[lhs];
         const Usage &b = byName[rhs];
-        if (!qFuzzyCompare(1.0 + a.cpu, 1.0 + b.cpu))
+        if (a.cpu != b.cpu)
             return a.cpu > b.cpu;
         return nameLess(lhs, rhs);
     });
@@ -1023,7 +1025,7 @@ bool SystemMonitor::updateTopProcesses(quint64 totalCpuDelta)
     std::sort(candidates.begin(), candidates.end(), [&loadScore, &nameLess](const QString &lhs, const QString &rhs) {
         const qreal a = loadScore(lhs);
         const qreal b = loadScore(rhs);
-        if (!qFuzzyCompare(1.0 + a, 1.0 + b))
+        if (a != b)
             return a > b;
         return nameLess(lhs, rhs);
     });
